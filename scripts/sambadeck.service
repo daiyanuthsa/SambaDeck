@@ -1,0 +1,21 @@
+[Unit]
+Description=SambaDeck Non-Destructive Samba Management Service
+After=network-online.target smbd.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sambadeck
+Group=sambadeck
+WorkingDirectory=/var/lib/sambadeck
+Environment=SAMBADECK_ADDR=0.0.0.0:8095
+Environment=SAMBADECK_DB=/var/lib/sambadeck/data.db
+ExecStart=/usr/local/bin/sambadeck serve
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=sambadeck
+
+[Install]
+WantedBy=multi-user.target

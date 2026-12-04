@@ -1,0 +1,30 @@
+# Build Artifacts & Release Packages
+bin/
+internal/api/dist/
+*.exe
+*.test
+*.out
+
+# Frontend (Vite / React)
+web/node_modules/
+web/dist/
+web/.vite/
+web/*.local
+
+# SQLite & Local Test Data
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.conf.bak.*
+
+# Environment & Local AI Context
+.env
+.env.*
+GEMINI.md
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

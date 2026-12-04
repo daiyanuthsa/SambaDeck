@@ -1,0 +1,2 @@
+# Allow the sambadeck service user to run the restricted root wrapper without a password
+sambadeck ALL=(root) NOPASSWD: /usr/local/bin/sambadeck-ctl *
