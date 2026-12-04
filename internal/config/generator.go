@@ -130,11 +130,22 @@ func RenderManagedShares(shares []db.SmbShare) string {
 		}
 
 		if extra := strings.TrimSpace(sh.RawExtraOptions); extra != "" {
-			b.WriteString("    # Preserved existing options\n")
+			var preserved []string
 			for _, line := range strings.Split(extra, "\n") {
 				trimmed := strings.TrimSpace(line)
-				if trimmed != "" {
-					b.WriteString(fmt.Sprintf("    %s\n", trimmed))
+				if trimmed == "" {
+					continue
+				}
+				lower := strings.ToLower(trimmed)
+				if strings.HasPrefix(lower, "include ") || strings.HasPrefix(lower, "include=") {
+					continue
+				}
+				preserved = append(preserved, trimmed)
+			}
+			if len(preserved) > 0 {
+				b.WriteString("    # Preserved existing options\n")
+				for _, line := range preserved {
+					b.WriteString(fmt.Sprintf("    %s\n", line))
 				}
 			}
 		}

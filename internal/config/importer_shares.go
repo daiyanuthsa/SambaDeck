@@ -111,6 +111,9 @@ func ParseTestparmOutput(testparmOut string) []db.SmbShare {
 			addSubjectsToPermMap(permMap, val, "admin", true)
 		case "invalid users":
 			addSubjectsToPermMap(permMap, val, "deny", true)
+		case "include":
+			// Never copy include directives into share raw_extra_options (avoids recursive include loops)
+			continue
 		default:
 			if strings.HasPrefix(key, "recycle:") || strings.HasPrefix(key, "full_audit:") || strings.HasPrefix(key, "fruit:") {
 				continue

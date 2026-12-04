@@ -73,60 +73,88 @@ cmd_adopt_share() {
     local ts
     ts="$(backup_samba_configs)"
 
+    # Collect smb.conf and any included config files (excluding managed_shares.conf)
+    local -a conf_files=("$SMB_CONF")
+    local inc_line inc_path
+    while IFS= read -r inc_line; do
+        inc_path="$(echo "$inc_line" | sed -E 's/^[[:space:]]*include[[:space:]]*=[[:space:]]*//' | tr -d '\r' | xargs)"
+        if [[ -n "$inc_path" && "$inc_path" != "$MANAGED_SHARES_CONF" && -f "$inc_path" ]]; then
+            conf_files+=("$inc_path")
+        fi
+    done < <(grep -Ei '^[[:space:]]*include[[:space:]]*=' "$SMB_CONF" || true)
+
+    local target_file=""
+    local already_adopted=0
+    local f
+    for f in "${conf_files[@]}"; do
+        if grep -Eqi "^[[:space:]]*\[${share}\][[:space:]]*$" "$f"; then
+            target_file="$f"
+            break
+        fi
+        if grep -Eqi "^#[[:space:]]*\[adopted-by-sambadeck\][[:space:]]*\[${share}\]" "$f"; then
+            already_adopted=1
+        fi
+    done
+
     local tmp_smb
     tmp_smb="$(mktemp)"
     trap 'rm -f "${tmp_smb:-}"' RETURN
 
-    # Comment out only the target [share] section in smb.conf
-    awk -v target="$share" '
-    BEGIN { in_target = 0; found = 0 }
-    /^[[:space:]]*\[.*\][[:space:]]*$/ {
-        line = $0
-        gsub(/^[[:space:]]*\[|\][[:space:]]*$/, "", line)
-        if (tolower(line) == tolower(target)) {
-            in_target = 1
-            found = 1
-        } else {
-            in_target = 0
-        }
-    }
-    {
-        if (in_target == 1) {
-            print "# [adopted-by-sambadeck] " $0
-        } else {
-            print $0
-        }
-    }
-    END {
-        if (found == 0) {
-            exit 2
-        }
-    }' "$SMB_CONF" > "$tmp_smb" || {
-        local rc=$?
-        if [[ $rc -eq 2 ]]; then
-            die "Share '[$share]' not found in $SMB_CONF"
+    if [[ -n "$target_file" ]]; then
+        if [[ "$target_file" != "$SMB_CONF" ]]; then
+            cp -a "$target_file" "${target_file}.bak.${ts}"
         fi
-        die "Failed to process $SMB_CONF"
-    }
 
-    # Ensure managed_shares.conf exists and is included
+        # Comment out only the target [share] section in target_file
+        awk -v target="$share" '
+        BEGIN { in_target = 0; found = 0 }
+        /^[[:space:]]*\[.*\][[:space:]]*$/ {
+            line = $0
+            gsub(/^[[:space:]]*\[|\][[:space:]]*$/, "", line)
+            if (tolower(line) == tolower(target)) {
+                in_target = 1
+                found = 1
+            } else {
+                in_target = 0
+            }
+        }
+        {
+            if (in_target == 1) {
+                print "# [adopted-by-sambadeck] " $0
+            } else {
+                print $0
+            }
+        }
+        END {
+            if (found == 0) {
+                exit 2
+            }
+        }' "$target_file" > "$tmp_smb" || die "Failed to process $target_file"
+
+        cp "$tmp_smb" "$target_file"
+        chmod 0644 "$target_file"
+    elif [[ "$already_adopted" -eq 0 ]]; then
+        die "Share '[$share]' not found in $SMB_CONF or included files"
+    fi
+
+    # Ensure managed_shares.conf exists and is included in smb.conf
     touch "$MANAGED_SHARES_CONF"
     chmod 0644 "$MANAGED_SHARES_CONF"
 
-    if ! grep -Eq "^[[:space:]]*include[[:space:]]*=[[:space:]]*${MANAGED_SHARES_CONF}[[:space:]]*$" "$tmp_smb"; then
+    if ! grep -Eq "^[[:space:]]*include[[:space:]]*=[[:space:]]*${MANAGED_SHARES_CONF}[[:space:]]*$" "$SMB_CONF"; then
         {
             echo ""
             echo "# SambaDeck managed shares"
             echo "include = ${MANAGED_SHARES_CONF}"
-        } >> "$tmp_smb"
+        } >> "$SMB_CONF"
     fi
-
-    cp "$tmp_smb" "$SMB_CONF"
-    chmod 0644 "$SMB_CONF"
 
     if ! testparm -s >/dev/null 2>&1; then
         cp -a "${SMB_CONF}.bak.${ts}" "$SMB_CONF"
-        die "testparm -s failed after adopting '$share'; restored backup ${SMB_CONF}.bak.${ts}"
+        if [[ -n "$target_file" && "$target_file" != "$SMB_CONF" && -f "${target_file}.bak.${ts}" ]]; then
+            cp -a "${target_file}.bak.${ts}" "$target_file"
+        fi
+        die "testparm -s failed after adopting '$share'; restored backup ${ts}"
     fi
 
     smbcontrol all reload-config
@@ -254,7 +282,10 @@ cmd_apply_config() {
     [[ -f "$temp_file" ]] || die "Temp config file '$temp_file' does not exist"
 
     # Validate the staged config snippet first
-    testparm -s "$temp_file" >/dev/null 2>&1 || die "Staged config '$temp_file' failed testparm -s validation"
+    local testparm_err
+    if ! testparm_err="$(testparm -s "$temp_file" 2>&1 >/dev/null)"; then
+        die "Staged config '$temp_file' failed testparm -s validation: $testparm_err"
+    fi
 
     local ts
     ts="$(backup_samba_configs)"
@@ -272,14 +303,14 @@ cmd_apply_config() {
         } >> "$SMB_CONF"
     fi
 
-    if ! testparm -s >/dev/null 2>&1; then
+    if ! testparm_err="$(testparm -s 2>&1 >/dev/null)"; then
         if [[ -f "${MANAGED_SHARES_CONF}.bak.${ts}" ]]; then
             cp -a "${MANAGED_SHARES_CONF}.bak.${ts}" "$MANAGED_SHARES_CONF"
         fi
         if [[ -f "${SMB_CONF}.bak.${ts}" ]]; then
             cp -a "${SMB_CONF}.bak.${ts}" "$SMB_CONF"
         fi
-        die "Full Samba config validation failed; restored backups from timestamp $ts"
+        die "Full Samba config validation failed ($testparm_err); restored backups from timestamp $ts"
     fi
 
     smbcontrol all reload-config
