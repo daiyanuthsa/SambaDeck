@@ -1,0 +1,44 @@
+version: '3'
+
+tasks:
+  default:
+    desc: Show available tasks
+    cmds:
+      - task --list
+
+  build-ui:
+    desc: Build React frontend into internal/api/dist
+    dir: web
+    cmds:
+      - npm run build
+
+  build-local:
+    desc: Build local sambadeck binary
+    deps: [build-ui]
+    cmds:
+      - go build -o bin/sambadeck ./cmd/sambadeck
+
+  build-arm64:
+    desc: Cross-compile static linux/arm64 binary
+    deps: [build-ui]
+    env:
+      GOOS: linux
+      GOARCH: arm64
+      CGO_ENABLED: '0'
+    cmds:
+      - go build -ldflags="-s -w" -o bin/sambadeck-arm64 ./cmd/sambadeck
+
+  package-arm64:
+    desc: Build and package sambadeck-linux-arm64.tar.gz for Armbian STB
+    cmds:
+      - powershell -ExecutionPolicy Bypass -File ./build.ps1
+
+  test:
+    desc: Run all Go unit tests
+    cmds:
+      - go test -v ./...
+
+  clean:
+    desc: Clean build artifacts
+    cmds:
+      - rm -rf bin internal/api/dist
