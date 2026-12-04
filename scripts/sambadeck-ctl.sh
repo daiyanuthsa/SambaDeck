@@ -75,7 +75,7 @@ cmd_adopt_share() {
 
     local tmp_smb
     tmp_smb="$(mktemp)"
-    trap 'rm -f "$tmp_smb"' RETURN
+    trap 'rm -f "${tmp_smb:-}"' RETURN
 
     # Comment out only the target [share] section in smb.conf
     awk -v target="$share" '
